@@ -301,10 +301,17 @@ static struct rr_packet *glink_xprt_copy_data(struct read_work *rx_work)
 		if (rx_work->vbuf_provider) {
 			buf = rx_work->vbuf_provider(rx_work->iovec,
 						pkt->length, &buf_size);
-		} else {
+		} else if (rx_work->pbuf_provider) {
 			pbuf = rx_work->pbuf_provider(rx_work->iovec,
 						pkt->length, &buf_size);
-			buf = phys_to_virt((unsigned long)pbuf);
+			buf = pbuf ? phys_to_virt((unsigned long)pbuf) : NULL;
+		} else {
+			/* A vector without a provider cannot be copied. Let the
+			 * caller return the RX intent via glink_rx_done().
+			 */
+			pr_warn_ratelimited("ipc_router: missing GLINK RX buffer provider\n");
+			release_pkt(pkt);
+			return NULL;
 		}
 		if (!buf_size || !buf)
 			break;

@@ -804,6 +804,10 @@ int manager_notifier_register(struct notifier_block *nb, notifier_fn_t notifier,
 		pr_info("usb: [M] %s USB: attach=%d, drp=%s \n", __func__,	m_noti.sub1,
 			CCIC_NOTI_USB_STATUS_Print[m_noti.sub2]);
 		nb->notifier_call(nb, m_noti.id, &(m_noti));
+		if (typec_manager.ccic_drp_state != m_noti.sub2 &&
+			m_noti.sub2 == USB_STATUS_NOTIFY_DETACH)
+			set_usb_enumeration_state(0);
+		typec_manager.ccic_drp_state = m_noti.sub2;
 		pr_info("usb: [M] %s USB driver is registered! Alternate mode Start!\n", __func__);
 		set_enable_alternate_mode(ALTERNATE_MODE_READY | ALTERNATE_MODE_START);
 	}

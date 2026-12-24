@@ -922,6 +922,9 @@ struct samsung_display_driver_data {
 	char lpm_power_control_supply_name[32];
 	int lpm_power_control_supply_min_voltage;
 	int lpm_power_control_supply_max_voltage;
+
+	bool line_split;
+
 #ifdef CONFIG_DISPLAY_USE_INFO
 	struct notifier_block dpui_notif;
 #endif

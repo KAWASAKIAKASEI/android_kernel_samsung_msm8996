@@ -1684,7 +1684,7 @@ static int gpmu_set_level(struct adreno_device *adreno_dev, unsigned int val)
 	do {
 		kgsl_regread(KGSL_DEVICE(adreno_dev), A5XX_GPMU_GPMU_VOLTAGE, &reg);
 		if (reg & 0x80000000)
-			pr_err("GPMU pre powerlevel failed retrying... : %08x\n", val);
+			pr_debug("GPMU pre powerlevel failed retrying... : %08x\n", val);
 	} while ((reg & 0x80000000) && retry--);
 
 	return (reg & 0x80000000) ? -ETIMEDOUT : 0;

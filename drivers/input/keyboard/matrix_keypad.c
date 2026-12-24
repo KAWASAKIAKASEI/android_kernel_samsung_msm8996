@@ -506,24 +506,31 @@ static ssize_t keypadled_poweron(struct device *dev,
 	int data;
 	struct matrix_keypad_platform_data *pdata = dev_get_drvdata(dev);
 
-	sscanf(buf, "%d", &data);
-	dev_err(dev,"%s : data = %d", __func__, data);
+	if (!pdata || !pdata->vddo_vreg)
+		return -ENODEV;
 
-	if (data){
-		if (pdata->vddo_vreg){
+	if (sscanf(buf, "%d", &data) != 1)
+		return -EINVAL;
+
+	dev_err(dev, "%s : data = %d\n", __func__, data);
+
+	if (data) {
+		if (!pdata->vddo_enabled) {
 			ret = regulator_enable(pdata->vddo_vreg);
 			if (ret) {
 				dev_err(dev,"%s: failed to enable vddo, %d\n", __func__, ret);
 				return size;
 			}
+			pdata->vddo_enabled = true;
 		}
 	} else {
-		if (pdata->vddo_vreg) {
+		if (pdata->vddo_enabled) {
 			ret = regulator_disable(pdata->vddo_vreg);
 			if (ret) {
 				dev_err(dev,"%s: failed to disable vddo, %d\n", __func__, ret);
 				return size;
 			}
+			pdata->vddo_enabled = false;
 		}
 	}
 
@@ -536,6 +543,9 @@ static ssize_t keypadled_poweron_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
 	struct matrix_keypad_platform_data *pdata = dev_get_drvdata(dev);
+
+	if (!pdata || !pdata->vddo_vreg)
+		return -ENODEV;
 
 	return sprintf(buf, "%d\n", regulator_is_enabled(pdata->vddo_vreg));
 }
@@ -616,8 +626,11 @@ static int matrix_keypad_probe(struct platform_device *pdev)
 /* keypad led control */
 	sec_keypad = device_create(sec_class,
 			NULL, 0, pdata, "sec_keypad");
-	if (IS_ERR(sec_keypad))
+	if (IS_ERR(sec_keypad)) {
 		dev_err(&pdev->dev,"Failed to create device(sec_key)!\n");
+		err = PTR_ERR(sec_keypad);
+		goto err_free_gpio;
+	}
 
 	err = device_create_file(sec_keypad, &dev_attr_brightness);
 	if (err) {

@@ -336,7 +336,6 @@ enum eeprom_cfg_type_t {
 	CFG_EEPROM_READ_CAL_DATA,
 	CFG_EEPROM_WRITE_DATA,
 	CFG_EEPROM_GET_MM_INFO,
-	CFG_EEPROM_INIT,
 	CFG_EEPROM_READ_DATA,
 	CFG_EEPROM_READ_COMPRESSED_DATA,
 	CFG_EEPROM_GET_ERASESIZE,
@@ -344,6 +343,11 @@ enum eeprom_cfg_type_t {
 	CFG_EEPROM_POWER_ON,
 	CFG_EEPROM_POWER_OFF,
 	CFG_EEPROM_READ_DATA_FROM_HW,
+	/*
+	 * Keep this last so the existing CFG_EEPROM_* values match the
+	 * stock API-23 32-bit camera daemon ABI.
+	 */
+	CFG_EEPROM_INIT,
 };
 
 struct eeprom_get_t {

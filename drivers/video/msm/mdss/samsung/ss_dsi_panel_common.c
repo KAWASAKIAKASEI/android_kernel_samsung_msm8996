@@ -735,6 +735,10 @@ void mdss_samsung_panel_init(struct device_node *np,
 	for (loop = 0; loop < SUPPORT_PANEL_COUNT; loop++)
 		vdd_data.brightness[loop].brightness_packet_tx_cmds_dsi.link_state = DSI_HS_MODE;
 
+	/* Set default manufacture ID of all panels */
+	for (loop = 0; loop < SUPPORT_PANEL_COUNT; loop++)
+		vdd_data.manufacture_id_dsi[loop] = PBA_ID;
+
 	if (pinfo && pinfo->mipi.mode == DSI_CMD_MODE) {
 		vdd_data.panel_func.mdss_samsung_event_osc_te_fitting =
 			mdss_samsung_event_osc_te_fitting;
@@ -746,8 +750,6 @@ void mdss_samsung_panel_init(struct device_node *np,
 		mdss_samsung_event_fb_event_callback;
 	vdd_data.panel_func.mdss_samsung_event_esd_recovery_init =
 		mdss_samsung_event_esd_recovery_init;
-
-	vdd_data.manufacture_id_dsi[0] = PBA_ID;
 
 	if (IS_ERR_OR_NULL(vdd_data.panel_func.samsung_panel_init))
 		LCD_ERR("no samsung_panel_init fucn");
@@ -4106,6 +4108,9 @@ void mdss_samsung_panel_parse_dt(struct device_node *np,
 
 	if (gpio_is_valid(vdd->select_panel_gpio))
 		gpio_request(vdd->select_panel_gpio, "lcd_sel_gpio");
+
+	vdd->line_split = of_property_read_bool(np, "samsung,line_split");
+	LCD_INFO("line_split is %s\n", vdd->line_split ? "enabled" : "disabled");
 
 	mdss_samsung_panel_parse_dt_esd(np, ctrl);
 	mdss_samsung_panel_pbaboot_config(np, ctrl);

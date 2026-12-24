@@ -309,11 +309,18 @@ struct companion_cfg_data32 {
 #define VIDIOC_MSM_CSID_IO_CFG32 \
 	_IOWR('V', BASE_VIDIOC_PRIVATE + 5, struct csid_cfg_data32)
 
+/*
+ * Match the W2017 stock (API 23) 32-bit camera daemon ABI: its mm_cam_sensor.h
+ * numbers FLASH_CFG32 and COMPANION_IO_CFG32 as BASE + 12 / BASE + 13, while
+ * this 3.18 tree's uapi header (shared with 64-bit userspace) uses + 13 / + 14.
+ * The struct layouts are identical, so only the compat command numbers need
+ * the stock values for msm_flash/msm_companion compat_ioctl to recognize them.
+ */
 #define VIDIOC_MSM_FLASH_CFG32 \
-	_IOWR('V', BASE_VIDIOC_PRIVATE + 13, struct msm_flash_cfg_data_t32)
+	_IOWR('V', BASE_VIDIOC_PRIVATE + 12, struct msm_flash_cfg_data_t32)
 
 #define VIDIOC_MSM_COMPANION_IO_CFG32 \
-	_IOWR('V', BASE_VIDIOC_PRIVATE + 14, struct companion_cfg_data32)
+	_IOWR('V', BASE_VIDIOC_PRIVATE + 13, struct companion_cfg_data32)
 #endif
 
 #endif

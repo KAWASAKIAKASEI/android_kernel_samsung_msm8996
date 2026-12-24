@@ -2726,6 +2726,7 @@ out:
 static int sec_ts_start_device(struct sec_ts_data *ts)
 {
 	int ret;
+	u8 boot_status = 0;
 
 	input_info(true, &ts->client->dev, "%s\n", __func__);
 
@@ -2743,7 +2744,21 @@ static int sec_ts_start_device(struct sec_ts_data *ts)
 	ts->plat_data->power(ts->client, true);
 	sec_ts_delay(70);
 	ts->power_status = SEC_TS_STATE_POWER_ON;
-	sec_ts_wait_for_ready(ts, SEC_TS_ACK_BOOT_COMPLETE);
+
+	/*
+	 * On a warm resume the controller can already be in app mode and no
+	 * BOOT_COMPLETE event is queued.  Probe the boot-status register first
+	 * so we do not stall for two seconds in sec_ts_wait_for_ready() before
+	 * enabling touch after screen-on.
+	 */
+	ret = sec_ts_i2c_read(ts, SEC_TS_READ_BOOT_STATUS, &boot_status, 1);
+	if (ret >= 0 && boot_status == SEC_TS_STATUS_APP_MODE) {
+		input_info(true, &ts->client->dev,
+				"%s: already in app mode (%02X), skip boot wait\n",
+				__func__, boot_status);
+	} else {
+		sec_ts_wait_for_ready(ts, SEC_TS_ACK_BOOT_COMPLETE);
+	}
 
 	if (ts->plat_data->enable_sync)
 		ts->plat_data->enable_sync(true);

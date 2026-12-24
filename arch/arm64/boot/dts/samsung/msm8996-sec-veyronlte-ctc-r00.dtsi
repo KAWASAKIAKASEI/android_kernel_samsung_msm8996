@@ -201,7 +201,7 @@
 		linux,keymap = <0x000000e7	/* KEY_SEND KEYCODE = 231 */
 				0x0001000e	/* KEY_BACKSPACE 14 */
 				0x000200ac	/* KEY_HOMEPAGE 172*/
-				0x00030224	/* KEY_NET_SEL 0x224*/
+				0x00030244	/* KEY_APPSELECT 580*/
 				0x00040161	/* KEY_ENTER 353 */
 
 				0x01000002	/* KEY_1 2 */
@@ -616,12 +616,12 @@
 		reg-names = "core_mem", "bam_mem";
 		interrupt-names = "core_irq", "bam_irq";
 		#address-cells = <0>;
-		interrupt-parent = <&blsp2_uart1>;
-		interrupts = <0 1>;
-		#interrupt-cells = <1>;
-		interrupt-map-mask = <0xffffffff>;
-		interrupt-map = <0 &intc 0 113 0
-			    1 &intc 0 239 0>;
+		/* The upstream GICv3 node has #address-cells = <1>, which
+		 * breaks of_irq_parse_raw()'s interrupt-map parsing for the
+		 * second entry.  Use interrupts-extended to reference intc
+		 * directly. */
+		interrupts-extended = <&intc 0 113 0>,
+				      <&intc 0 239 0>;
 
 		qcom,bam-tx-ep-pipe-index = <0>;
 		qcom,bam-rx-ep-pipe-index = <1>;
@@ -992,6 +992,9 @@
 &bluetooth {	/* same gpio with tsp-int: gpio46 */
 	/delete-property/ pinctrl-names;
 	/delete-property/ pinctrl-0;
+	/* The board uses bcm,btdriver (bt_driver); the generic qca,qca6174
+	 * node shares pm8994_gpios 19 with it and its probe conflicts. */
+	status = "disabled";
 };
 
 &pm8994_mpps {

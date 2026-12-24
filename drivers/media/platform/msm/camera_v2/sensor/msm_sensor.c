@@ -803,8 +803,20 @@ static int msm_sensor_config32(struct msm_sensor_ctrl_t *s_ctrl,
 		break;
 	}
 	case CFG_SLAVE_READ_I2C: {
+		/* Stock API-23 struct has no addr_type field */
+		struct {
+			uint16_t slave_addr;
+			uint16_t reg_addr;
+			enum msm_camera_i2c_data_type data_type;
+			uint16_t data;
+		} read_config_v1;
+		struct {
+			uint16_t slave_addr;
+			uint16_t reg_addr;
+			enum msm_camera_i2c_data_type data_type;
+			uint16_t data;
+		} *read_config_v1_ptr = NULL;
 		struct msm_camera_i2c_read_config read_config;
-		struct msm_camera_i2c_read_config *read_config_ptr = NULL;
 		uint16_t local_data = 0;
 		uint16_t orig_slave_addr = 0, read_slave_addr = 0;
 		uint16_t orig_addr_type = 0, read_addr_type = 0;
@@ -812,16 +824,20 @@ static int msm_sensor_config32(struct msm_sensor_ctrl_t *s_ctrl,
 		if (s_ctrl->is_csid_tg_mode)
 			goto DONE;
 
-		read_config_ptr =
-			(struct msm_camera_i2c_read_config *)
-			compat_ptr(cdata->cfg.setting);
-
-		if (copy_from_user(&read_config, read_config_ptr,
-			sizeof(struct msm_camera_i2c_read_config))) {
+		read_config_v1_ptr = (void *)compat_ptr(cdata->cfg.setting);
+		if (copy_from_user(&read_config_v1, read_config_v1_ptr,
+			sizeof(read_config_v1))) {
 			pr_err("%s:%d failed\n", __func__, __LINE__);
 			rc = -EFAULT;
 			break;
 		}
+		memset(&read_config, 0, sizeof(read_config));
+		read_config.slave_addr = read_config_v1.slave_addr;
+		read_config.reg_addr = read_config_v1.reg_addr;
+		read_config.data_type = read_config_v1.data_type;
+		read_config.data = read_config_v1.data;
+		read_config.addr_type =
+			s_ctrl->sensor_i2c_client->addr_type;
 		read_slave_addr = read_config.slave_addr;
 		read_addr_type = read_config.addr_type;
 
@@ -871,7 +887,7 @@ static int msm_sensor_config32(struct msm_sensor_ctrl_t *s_ctrl,
 			pr_err("%s:%d: i2c_read failed\n", __func__, __LINE__);
 			break;
 		}
-		read_config_ptr->data = local_data;
+		read_config_v1_ptr->data = local_data;
 		break;
 	}
 	case CFG_SLAVE_WRITE_I2C_ARRAY: {

@@ -744,6 +744,125 @@ static int msm_isp_ahb_cfg(struct vfe_device *vfe_dev, void *arg)
 	return rc;
 }
 
+/*
+ * ABI compatibility with the stock API-23 (Android 6.0.1) 32-bit
+ * mm-qcamera-daemon.  The daemon was built against Samsung's msm8996
+ * kernel headers, which differ from the newer UAPI in two ways:
+ *
+ *  - a few private ioctl numbers were renumbered when new ioctls were
+ *    added: AHB_CLK_CFG was +23 (now +25), MAP_BUF_START_FE +21 (now
+ *    +23) and UNMAP_BUF +22 (now +24);
+ *  - struct msm_vfe_camif_subsample_cfg was extended with first/last
+ *    line/pixel and output_format fields, growing struct
+ *    msm_vfe_input_cfg from 152 to 172 bytes (and changing the
+ *    VIDIOC_MSM_ISP_INPUT_CFG command value).
+ *
+ * Accept the old command numbers and translate the old input_cfg layout
+ * so the stock camera daemon can configure streams.
+ */
+struct msm_vfe_camif_subsample_cfg_legacy {
+	uint32_t irq_subsample_period;
+	uint32_t irq_subsample_pattern;
+	uint32_t sof_counter_step;
+	uint32_t pixel_skip;
+	uint32_t line_skip;
+};
+
+struct msm_vfe_camif_cfg_legacy {
+	uint32_t lines_per_frame;
+	uint32_t pixels_per_line;
+	uint32_t first_pixel;
+	uint32_t last_pixel;
+	uint32_t first_line;
+	uint32_t last_line;
+	uint32_t epoch_line0;
+	uint32_t epoch_line1;
+	uint32_t is_split;
+	enum msm_vfe_camif_input camif_input;
+	struct msm_vfe_camif_subsample_cfg_legacy subsample_cfg;
+};
+
+struct msm_vfe_pix_cfg_legacy {
+	struct msm_vfe_camif_cfg_legacy camif_cfg;
+	struct msm_vfe_testgen_cfg testgen_cfg;
+	struct msm_vfe_fetch_engine_cfg fetch_engine_cfg;
+	enum msm_vfe_inputmux input_mux;
+	enum ISP_START_PIXEL_PATTERN pixel_pattern;
+	uint32_t input_format;
+	enum msm_vfe_hvx_streaming_cmd hvx_cmd;
+	uint32_t is_split;
+};
+
+struct msm_vfe_input_cfg_legacy {
+	union {
+		struct msm_vfe_pix_cfg_legacy pix_cfg;
+		struct msm_vfe_rdi_cfg rdi_cfg;
+	} d;
+	enum msm_vfe_input_src input_src;
+	uint32_t input_pix_clk;
+};
+
+#define VIDIOC_MSM_ISP_AHB_CLK_CFG_LEGACY \
+	_IOWR('V', BASE_VIDIOC_PRIVATE + 23, struct msm_isp_ahb_clk_cfg)
+#define VIDIOC_MSM_ISP_MAP_BUF_START_FE_LEGACY \
+	_IOWR('V', BASE_VIDIOC_PRIVATE + 21, struct msm_vfe_fetch_eng_start)
+#define VIDIOC_MSM_ISP_UNMAP_BUF_LEGACY \
+	_IOWR('V', BASE_VIDIOC_PRIVATE + 22, struct msm_isp_unmap_buf_req)
+#define VIDIOC_MSM_ISP_INPUT_CFG_LEGACY \
+	_IOWR('V', BASE_VIDIOC_PRIVATE + 7, struct msm_vfe_input_cfg_legacy)
+
+static int msm_isp_cfg_input_legacy(struct vfe_device *vfe_dev, void *arg)
+{
+	struct msm_vfe_input_cfg_legacy *legacy = arg;
+	struct msm_vfe_input_cfg input_cfg;
+	struct msm_vfe_pix_cfg_legacy *lpix = &legacy->d.pix_cfg;
+	struct msm_vfe_pix_cfg *npix = &input_cfg.d.pix_cfg;
+	int rc;
+
+	memset(&input_cfg, 0, sizeof(input_cfg));
+	if (legacy->input_src == VFE_PIX_0) {
+		npix->camif_cfg.lines_per_frame =
+			lpix->camif_cfg.lines_per_frame;
+		npix->camif_cfg.pixels_per_line =
+			lpix->camif_cfg.pixels_per_line;
+		npix->camif_cfg.first_pixel = lpix->camif_cfg.first_pixel;
+		npix->camif_cfg.last_pixel = lpix->camif_cfg.last_pixel;
+		npix->camif_cfg.first_line = lpix->camif_cfg.first_line;
+		npix->camif_cfg.last_line = lpix->camif_cfg.last_line;
+		npix->camif_cfg.epoch_line0 = lpix->camif_cfg.epoch_line0;
+		npix->camif_cfg.epoch_line1 = lpix->camif_cfg.epoch_line1;
+		npix->camif_cfg.is_split = lpix->camif_cfg.is_split;
+		npix->camif_cfg.camif_input = lpix->camif_cfg.camif_input;
+		npix->camif_cfg.subsample_cfg.irq_subsample_period =
+			lpix->camif_cfg.subsample_cfg.irq_subsample_period;
+		npix->camif_cfg.subsample_cfg.irq_subsample_pattern =
+			lpix->camif_cfg.subsample_cfg.irq_subsample_pattern;
+		npix->camif_cfg.subsample_cfg.sof_counter_step =
+			lpix->camif_cfg.subsample_cfg.sof_counter_step;
+		npix->camif_cfg.subsample_cfg.pixel_skip =
+			lpix->camif_cfg.subsample_cfg.pixel_skip;
+		npix->camif_cfg.subsample_cfg.line_skip =
+			lpix->camif_cfg.subsample_cfg.line_skip;
+		/* New fields default to 0 (raw crop disabled, QCOM raw) */
+		npix->testgen_cfg = lpix->testgen_cfg;
+		npix->fetch_engine_cfg = lpix->fetch_engine_cfg;
+		npix->input_mux = lpix->input_mux;
+		npix->pixel_pattern = lpix->pixel_pattern;
+		npix->input_format = lpix->input_format;
+		npix->hvx_cmd = lpix->hvx_cmd;
+		npix->is_split = lpix->is_split;
+	} else {
+		memcpy(&input_cfg.d.rdi_cfg, &legacy->d.rdi_cfg,
+			sizeof(input_cfg.d.rdi_cfg));
+	}
+	input_cfg.input_src = legacy->input_src;
+	input_cfg.input_pix_clk = legacy->input_pix_clk;
+
+	rc = msm_isp_cfg_input(vfe_dev, &input_cfg);
+	legacy->input_pix_clk = input_cfg.input_pix_clk;
+	return rc;
+}
+
 static long msm_isp_ioctl_unlocked(struct v4l2_subdev *sd,
 	unsigned int cmd, void *arg)
 {
@@ -767,7 +886,19 @@ static long msm_isp_ioctl_unlocked(struct v4l2_subdev *sd,
 	 * which blocks until the hardware start/stop streaming
 	 */
 	ISP_DBG("%s: cmd: %d\n", __func__, _IOC_TYPE(cmd));
+	if (cmd == VIDIOC_MSM_ISP_AHB_CLK_CFG_LEGACY)
+		cmd = VIDIOC_MSM_ISP_AHB_CLK_CFG;
+	else if (cmd == VIDIOC_MSM_ISP_MAP_BUF_START_FE_LEGACY)
+		cmd = VIDIOC_MSM_ISP_MAP_BUF_START_FE;
+	else if (cmd == VIDIOC_MSM_ISP_UNMAP_BUF_LEGACY)
+		cmd = VIDIOC_MSM_ISP_UNMAP_BUF;
+
 	switch (cmd) {
+	case VIDIOC_MSM_ISP_INPUT_CFG_LEGACY:
+		mutex_lock(&vfe_dev->core_mutex);
+		rc = msm_isp_cfg_input_legacy(vfe_dev, arg);
+		mutex_unlock(&vfe_dev->core_mutex);
+		break;
 	case VIDIOC_MSM_VFE_REG_CFG: {
 		mutex_lock(&vfe_dev->realtime_mutex);
 		rc = msm_isp_proc_cmd(vfe_dev, arg);

@@ -505,6 +505,22 @@ CONFIG_MSM_V4L2_VIDEO_OVERLAY_DEVICE=y
 CONFIG_MSMB_JPEG=y
 CONFIG_MSM_FD=y
 CONFIG_SENSOR_RETENTION=y
+# The stock camera HAL sends enum msm_camera_vreg_name_t values (up to
+# CAM_COMP_VRET_RETMODE=17) as seq_val.  msm_camera_fill_vreg_params() only
+# translates them to DT indices when COMPANION2/3 are enabled; without it
+# seq_val stays 17, exceeds num_vreg=15, leaves data[0] NULL and
+# msm_camera_power_up() panics in regulator_set_voltage(NULL) at ~86 s.
+# Both stock defconfigs (veyronlte_stock_defconfig, veyronlte_ctc_defconfig)
+# enable these three.
+CONFIG_COMPANION2=y
+CONFIG_COMPANION3=y
+CONFIG_SAMSUNG_OIS=y
+# W2017 front camera is the 5 MP S5K5E3YX.  The stock camera HAL reads
+# /sys/class/camera/front/front_camtype and only accepts SLSI_S5K5E3YX;
+# without this option the kernel reports SLSI_S5K4E6XX (the awesometic
+# base default) and the front camera fails to open.  Stock
+# veyronlte_ctc_defconfig selects it as well.
+CONFIG_S5K5E3YX=y
 CONFIG_CAMERA_SYSFS_V2=y
 CONFIG_MSM_JPEGDMA=y
 CONFIG_MSM_KGSL=y
@@ -732,7 +748,7 @@ CONFIG_MSM_PIL_SSR_GENERIC=y
 CONFIG_MSM_PIL_MSS_QDSP6V5=y
 CONFIG_TRACER_PKT=y
 CONFIG_MSM_PERFORMANCE=y
-# CONFIG_MSM_PERFORMANCE_HOTPLUG_ON is not set
+CONFIG_MSM_PERFORMANCE_HOTPLUG_ON=y
 CONFIG_MSM_PERFORMANCE_CPUFREQ_LIMITS_VOTING_ONLY=y
 CONFIG_MSM_POWER=y
 CONFIG_QCOM_EARLY_RANDOM=y
@@ -874,3 +890,15 @@ CONFIG_CRYPTO_AES_ARM64_CE=y
 CONFIG_CRYPTO_AES_ARM64_CE_BLK=y
 CONFIG_AVERAGE=y
 CONFIG_QMI_ENCDEC=y
+
+# Power/battery parity with stock veyronlte_ctc_defconfig (reference)
+CONFIG_NO_HZ_IDLE=y
+CONFIG_RCU_FAST_NO_HZ=y
+CONFIG_CALC_TIME_TO_FULL=y
+CONFIG_UPDATE_BATTERY_DATA=y
+CONFIG_MULTI_CHARGING=y
+CONFIG_WIRELESS_FIRMWARE_UPDATE=y
+CONFIG_CPU_FREQ_LIMIT=y
+CONFIG_CPU_FREQ_LIMIT_USERSPACE=y
+CONFIG_RTC_AUTO_PWRON=y
+CONFIG_RTC_AUTO_PWRON_PARAM=y

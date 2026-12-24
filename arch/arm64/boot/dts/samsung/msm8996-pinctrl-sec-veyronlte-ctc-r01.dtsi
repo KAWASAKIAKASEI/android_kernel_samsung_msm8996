@@ -296,7 +296,7 @@
 					pins = "gpio51", "gpio52";
 					function = "blsp_i2c9";
 					drive-strength = <2>;
-					bias-disable;
+					bias-pull-down;
 				};
 			};
 		};

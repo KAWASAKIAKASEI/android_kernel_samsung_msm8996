@@ -27,17 +27,26 @@
 			etspi_drdypin_active: etspi_drdypin_active {
 				etspi_drdypin {
 					pins = "gpio131";
+					function = "gpio";
+				};
+				config {
+					pins = "gpio131";
 					drive-strength = <2>;
-					bias-pull-up;
+					bias-disable;
 				};
 			};
 
 			etspi_drdypin_suspend: etspi_drdypin_suspend {
 				etspi_drdypin {
 					pins = "gpio131";
+					function = "gpio";
+				};
+				config {
+					pins = "gpio131";
 					drive-strength = <2>;
 					bias-pull-down;
 				};
+
 			};
 		};
 	};
@@ -73,12 +82,12 @@
 			compatible = "etspi,et510";
 			reg = <0>;
 			spi-max-frequency = <16000000>;
-			etspi-sleepPin = <&pm8994_mpps 2 0x1>;
+			etspi-sleepPin = <&pm8994_mpps 2 0x0>;
 			etspi-drdyPin = <&tlmm 131 0x01>;
-			etspi-ldoPin = <&pm8994_mpps 8 0x1>;
+			etspi-ldoPin = <&pm8994_mpps 8 0x0>;
 			etspi-orient = <0>;
 			etspi-ldocontrol= <1>;
-			etspi-min_cpufreq_limit = <1700000>;
+			etspi-min_cpufreq_limit = <2150400>;
 
 			pinctrl-names = "default", "sleep", "idle";
 			pinctrl-0 = <&etspi_drdypin_active>;

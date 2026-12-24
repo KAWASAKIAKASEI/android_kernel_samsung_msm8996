@@ -327,6 +327,9 @@ void mdss_dsi_host_init(struct mdss_panel_data *pdata)
 	u32 data;
 	struct mdss_dsi_ctrl_pdata *ctrl_pdata = NULL;
 	struct mipi_panel_info *pinfo = NULL;
+#if defined(CONFIG_FB_MSM_MDSS_SAMSUNG)
+	struct samsung_display_driver_data *vdd = NULL;
+#endif
 
 	if (pdata == NULL) {
 		pr_err("%s: Invalid input data\n", __func__);
@@ -370,6 +373,11 @@ void mdss_dsi_host_init(struct mdss_panel_data *pdata)
 		MIPI_OUTP((ctrl_pdata->ctrl_base) + 0x0020, data);
 	} else if (pinfo->mode == DSI_CMD_MODE) {
 		data = 0;
+#if defined(CONFIG_FB_MSM_MDSS_SAMSUNG)
+		vdd = check_valid_ctrl(ctrl_pdata);
+		if (vdd && vdd->line_split)
+			data |= BIT(31); /* line split, break a line into small packets */
+#endif
 		data |= ((pinfo->interleave_max & 0x0f) << 20);
 		data |= ((pinfo->rgb_swap & 0x07) << 16);
 		if (pinfo->b_sel)

@@ -59,6 +59,7 @@ struct sec_nfc_i2c_info {
 	struct i2c_client *i2c_dev;
 	struct mutex read_mutex;
 	enum sec_nfc_irq read_irq;
+	unsigned long skip_jiffies;
 	wait_queue_head_t read_wait;
 	size_t buflen;
 	u8 *buf;
@@ -68,6 +69,7 @@ struct sec_nfc_info {
 	struct miscdevice miscdev;
 	struct mutex mutex;
 	enum sec_nfc_mode mode;
+	unsigned long mode_jiffies;
 	struct device *dev;
 	struct sec_nfc_platform_data *pdata;
 	struct sec_nfc_i2c_info i2c_info;
@@ -99,17 +101,21 @@ static irqreturn_t sec_nfc_irq_thread_fn(int irq, void *dev_id)
 	}
 #endif
 
-	if(gpio_get_value(pdata->irq) == 0) {
-		dev_err(info->dev, "[NFC] Warning,irq-gpio state is low!\n");
-		return IRQ_HANDLED;
+	if (gpio_get_value(pdata->irq) == 0) {
+		dev_warn_ratelimited(info->dev,
+			"[NFC] Warning, irq-gpio state is low, publishing IRQ\n");
 	}
 	mutex_lock(&info->i2c_info.read_mutex);
 	/* Skip interrupt during power switching
 	 * It is released after first write */
 	if (info->i2c_info.read_irq == SEC_NFC_SKIP) {
-		dev_dbg(info->dev, "%s: Now power swiching. Skip this IRQ\n", __func__);
-		mutex_unlock(&info->i2c_info.read_mutex);
-		return IRQ_HANDLED;
+		if (time_before(jiffies, info->i2c_info.skip_jiffies + HZ)) {
+			dev_dbg(info->dev, "%s: Now power swiching. Skip this IRQ\n", __func__);
+			mutex_unlock(&info->i2c_info.read_mutex);
+			return IRQ_HANDLED;
+		}
+		dev_warn_ratelimited(info->dev,
+			"%s: SKIP state expired, publishing IRQ\n", __func__);
 	}
 
 	info->i2c_info.read_irq = SEC_NFC_INT;
@@ -138,6 +144,7 @@ static ssize_t sec_nfc_read(struct file *file, char __user *buf,
 #endif
 
 	mutex_lock(&info->mutex);
+	info->mode_jiffies = jiffies;
 
 	if (info->mode == SEC_NFC_MODE_OFF) {
 		dev_err(info->dev, "[NFC] sec_nfc is not enabled\n");
@@ -216,6 +223,7 @@ static ssize_t sec_nfc_write(struct file *file, const char __user *buf,
 #endif
 
 	mutex_lock(&info->mutex);
+	info->mode_jiffies = jiffies;
 
 	if (info->mode == SEC_NFC_MODE_OFF) {
 		dev_err(info->dev, "[NFC] sec_nfc is not enabled\n");
@@ -362,8 +370,7 @@ int sec_nfc_i2c_probe(struct i2c_client *client)
 	}
 	info->i2c_info.i2c_dev = client;
 	info->i2c_info.read_irq = SEC_NFC_NONE;
-	mutex_init(&info->i2c_info.read_mutex);
-	init_waitqueue_head(&info->i2c_info.read_wait);
+	info->i2c_info.skip_jiffies = 0;
 	i2c_set_clientdata(client, info);
 
 	/*info->dev = dev;*/
@@ -381,6 +388,7 @@ int sec_nfc_i2c_probe(struct i2c_client *client)
 	if (ret < 0) {
 		dev_err(dev, "[NFC] failed to register IRQ handler\n");
 		kfree(info->i2c_info.buf);
+		info->i2c_info.buf = NULL;
 		return ret;
 	}
 #if 0
@@ -423,6 +431,8 @@ int sec_nfc_i2c_probe(struct i2c_client *client)
 	pr_info("%s success\n", __func__);
 	return 0;
 err_irq_req:
+	kfree(info->i2c_info.buf);
+	info->i2c_info.buf = NULL;
 	return ret;
 }
 
@@ -493,11 +503,13 @@ static void sec_nfc_set_mode(struct sec_nfc_info *info,
 		return;
 	}
 	info->mode = mode;
+	info->mode_jiffies = jiffies;
 
 	/* Skip interrupt during power switching
 	 * It is released after first write */
 	mutex_lock(&info->i2c_info.read_mutex);
 	info->i2c_info.read_irq = SEC_NFC_SKIP;
+	info->i2c_info.skip_jiffies = jiffies;
 	mutex_unlock(&info->i2c_info.read_mutex);
 
 	gpio_set_value(pdata->ven, SEC_NFC_PW_OFF);
@@ -507,14 +519,22 @@ static void sec_nfc_set_mode(struct sec_nfc_info *info,
 		if (pdata->firm) gpio_set_value(pdata->firm, SEC_NFC_FW_ON);
 
 	if (mode != SEC_NFC_MODE_OFF) {
+		if (pdata->pvdd_en > 0 && !poweroff_charging) {
+			gpio_set_value(pdata->pvdd_en, NFC_I2C_LDO_OFF);
+			msleep(20);
+			gpio_set_value(pdata->pvdd_en, NFC_I2C_LDO_ON);
+			msleep(5);
+		}
 		msleep(SEC_NFC_VEN_WAIT_TIME);
 		gpio_set_value(pdata->ven, SEC_NFC_PW_ON);
 		sec_nfc_clk_ctl_enable(info);
-		enable_irq_wake(info->i2c_info.i2c_dev->irq);
+		if (info->i2c_info.i2c_dev)
+			enable_irq_wake(info->i2c_info.i2c_dev->irq);
 		msleep(SEC_NFC_VEN_WAIT_TIME/2);
 	} else {
 		sec_nfc_clk_ctl_disable(info);
-		disable_irq_wake(info->i2c_info.i2c_dev->irq);
+		if (info->i2c_info.i2c_dev)
+			disable_irq_wake(info->i2c_info.i2c_dev->irq);
 	}
 
 	if(wake_lock_active(&info->nfc_wake_lock))
@@ -614,9 +634,9 @@ static int nfc_state_print(struct sec_nfc_info *info)
 	int firm =	gpio_get_value(info->pdata->firm);
 	int pvdd = 0;
 	
-	if (gpio_get_value(info->pdata->pvdd_en)) {
-		pvdd = gpio_get_value(info->pdata->pvdd_en);	
-	}else {
+	if (pdata->pvdd_en > 0) {
+		pvdd = gpio_get_value(pdata->pvdd_en);
+	} else if (pdata->nfc_pvdd) {
 		regulator_nfc_pvdd = regulator_get(NULL, pdata->nfc_pvdd);
 		if (IS_ERR(regulator_nfc_pvdd) || regulator_nfc_pvdd == NULL) {
 			pr_err("%s - nfc_pvdd regulator_get fail\n", __func__);
@@ -687,16 +707,27 @@ static const struct file_operations sec_nfc_fops = {
 static int sec_nfc_suspend(struct device *dev)
 {
 	struct sec_nfc_info *info = SEC_NFC_GET_INFO(dev);
-	int ret = 0;
+
+	if (!info)
+		return 0;
 
 	mutex_lock(&info->mutex);
 
-	if (info->mode == SEC_NFC_MODE_BOOTLOADER)
-		ret = -EPERM;
+	if (info->mode == SEC_NFC_MODE_BOOTLOADER) {
+		if (time_after(jiffies, info->mode_jiffies + 15 * HZ)) {
+			dev_err(info->dev,
+				"[NFC] Bootloader idle >15s, forcing OFF before suspend\n");
+			sec_nfc_set_mode(info, SEC_NFC_MODE_OFF);
+		} else {
+			dev_warn_ratelimited(info->dev,
+				"[NFC] Bootloader active (%lu ms), allowing suspend\n",
+				jiffies_to_msecs(jiffies - info->mode_jiffies));
+		}
+	}
 
 	mutex_unlock(&info->mutex);
 
-	return ret;
+	return 0;
 }
 
 static int sec_nfc_resume(struct device *dev)
@@ -712,6 +743,8 @@ static int sec_nfc_parse_dt(struct device *dev,
 	struct sec_nfc_platform_data *pdata)
 {
 	struct device_node *np = dev->of_node;
+	pdata->pvdd_en = -1;
+	/*device tree parsing*/
 	pdata->ven = of_get_named_gpio(np, "sec-nfc,ven-gpio", 0);
 	pdata->firm = of_get_named_gpio(np, "sec-nfc,firm-gpio", 0);
 	pdata->wake = pdata->firm;
@@ -884,7 +917,7 @@ static ssize_t sec_nfc_test_store(struct class *dev,
 	return size;
 }
 
-static CLASS_ATTR(test, 0664, sec_nfc_test_show, sec_nfc_test_store);
+static CLASS_ATTR(test, 0600, sec_nfc_test_show, sec_nfc_test_store);
 #endif
 
 static int __sec_nfc_probe(struct device *dev)
@@ -928,6 +961,8 @@ static int __sec_nfc_probe(struct device *dev)
 	info->mode = SEC_NFC_MODE_OFF;
 
 	mutex_init(&info->mutex);
+	mutex_init(&info->i2c_info.read_mutex);
+	init_waitqueue_head(&info->i2c_info.read_wait);
 	dev_set_drvdata(dev, info);
 
 	info->miscdev.minor = MISC_DYNAMIC_MINOR;
@@ -1004,10 +1039,13 @@ static int __sec_nfc_probe(struct device *dev)
 err_gpio_firm:
 	gpio_free(pdata->ven);
 err_gpio_ven:
-	free_irq(pdata->clk_irq, info);
+	if (pdata->clk_irq > 0)
+		free_irq(pdata->clk_irq, info);
 err_gpio_clk_parse:
 	misc_deregister(&info->miscdev);
 err_dev_reg:
+	dev_set_drvdata(dev, NULL);
+	mutex_destroy(&info->i2c_info.read_mutex);
 	mutex_destroy(&info->mutex);
 	kfree(info);
 err_info_alloc:
@@ -1019,22 +1057,36 @@ err_pdata:
 static int __sec_nfc_remove(struct device *dev)
 {
 	struct sec_nfc_info *info = dev_get_drvdata(dev);
-	struct i2c_client *client = info->i2c_info.i2c_dev;
-	struct sec_nfc_platform_data *pdata = info->pdata;
+	struct i2c_client *client;
+	struct sec_nfc_platform_data *pdata;
+
+	if (!info)
+		return 0;
+
+	client = info->i2c_info.i2c_dev;
+	pdata = info->pdata;
 
 	dev_dbg(info->dev, "%s\n", __func__);
 
 	misc_deregister(&info->miscdev);
 	sec_nfc_set_mode(info, SEC_NFC_MODE_OFF);
-	free_irq(client->irq, info);
-	free_irq(pdata->clk_irq, info);
-	gpio_free(pdata->irq);
-	gpio_set_value(pdata->firm, 0);
+	if (client)
+		free_irq(client->irq, info);
+	if (pdata->clk_irq > 0)
+		free_irq(pdata->clk_irq, info);
+	if (pdata->irq > 0)
+		gpio_free(pdata->irq);
+	if (pdata->firm) {
+		gpio_set_value(pdata->firm, 0);
+		gpio_free(pdata->firm);
+	}
 	/*gpio_set_value_cansleep(pdata->ven, 0);*/
-	gpio_free(pdata->ven);
-	if (pdata->firm) gpio_free(pdata->firm);
+	if (pdata->ven > 0)
+		gpio_free(pdata->ven);
 	wake_lock_destroy(&info->nfc_wake_lock);
 
+	mutex_destroy(&info->i2c_info.read_mutex);
+	mutex_destroy(&info->mutex);
 	kfree(info);
 
 	return 0;
@@ -1054,10 +1106,13 @@ static int sec_nfc_probe(struct i2c_client *client,
 	if (ret)
 		return ret;
 
-	if (sec_nfc_i2c_probe(client))
+	ret = sec_nfc_i2c_probe(client);
+	if (ret) {
 		__sec_nfc_remove(&client->dev);
+		return ret;
+	}
 
-	return ret;
+	return 0;
 }
 
 static int sec_nfc_remove(struct i2c_client *client)

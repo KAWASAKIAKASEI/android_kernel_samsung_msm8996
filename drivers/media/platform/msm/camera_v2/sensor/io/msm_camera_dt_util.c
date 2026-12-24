@@ -2471,6 +2471,7 @@ int msm_camera_write_sysfs(char* path, const char* data, uint32_t data_size)
   filp = filp_open(path, O_RDWR, 0660);
   if(IS_ERR(filp)){
     pr_err("%s: sysfs open file failed. [%s]", __func__, path);
+    filp = NULL;
     ret = -1;
     goto ERROR;
   }
@@ -2483,7 +2484,7 @@ int msm_camera_write_sysfs(char* path, const char* data, uint32_t data_size)
   }
 
 ERROR:
-  if (filp) {
+  if (!IS_ERR_OR_NULL(filp)) {
     filp_close(filp, NULL);
     filp = NULL;
   }

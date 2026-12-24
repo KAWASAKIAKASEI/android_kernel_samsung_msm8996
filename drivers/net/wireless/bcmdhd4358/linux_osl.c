@@ -421,9 +421,6 @@ static struct sk_buff *osl_alloc_skb(osl_t *osh, unsigned int len)
 #if defined(CONFIG_SPARSEMEM) && defined(CONFIG_ZONE_DMA)
 	flags |= GFP_ATOMIC;
 #endif
-#if defined(CUSTOMER_HW4)
-	flags = GFP_ATOMIC;
-#endif
 	skb = __dev_alloc_skb(len, flags);
 #else
 	skb = dev_alloc_skb(len);
@@ -728,8 +725,8 @@ osl_pktget(osl_t *osh, uint len)
 
 #ifdef CUSTOMER_HW4
 	if (skb == NULL) {
-		printk("PKTGET failed\n");
-		WARN_ON(1);
+		printk_ratelimited("PKTGET failed\n");
+		WARN_ON_ONCE(1);
 	}
 #endif /* CUSTOMER_HW4 */
 

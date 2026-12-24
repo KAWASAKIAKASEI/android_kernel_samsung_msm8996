@@ -910,6 +910,40 @@ void *subsystem_get(const char *name)
 }
 EXPORT_SYMBOL(subsystem_get);
 
+static int boot_modem;
+static void *boot_modem_handle;
+static void boot_modem_work(struct work_struct *work)
+{
+	void *h;
+
+	pr_info("boot_modem: booting modem subsystem\n");
+	h = subsystem_get("modem");
+	if (IS_ERR(h)) {
+		pr_err("boot_modem: subsystem_get(modem) failed %ld\n", PTR_ERR(h));
+		return;
+	}
+	boot_modem_handle = h;
+	pr_info("boot_modem: modem subsystem online\n");
+}
+static DECLARE_WORK(boot_modem_wq, boot_modem_work);
+
+static int boot_modem_set(const char *val, const struct kernel_param *kp)
+{
+	int ret = kstrtoint(val, 0, &boot_modem);
+
+	if (ret)
+		return ret;
+	if (boot_modem)
+		schedule_work(&boot_modem_wq);
+	return 0;
+}
+
+static const struct kernel_param_ops boot_modem_ops = {
+	.set = boot_modem_set,
+	.get = param_get_int,
+};
+module_param_cb(boot_modem, &boot_modem_ops, &boot_modem, 0644);
+
 /**
  * subsystem_get_with_fwname() - Boot a subsystem using the firmware name passed in
  * @name: pointer to a string containing the name of the subsystem to boot

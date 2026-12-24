@@ -528,6 +528,7 @@ static void muic_init_detect(muic_data_t *pmuic)
 	set_int_mask(pmuic, false);
 #endif    
 	muic_irq_thread(-1, pmuic);
+	muic_handle_vbus(pmuic);
 }
 
 static int muic_irq_init(muic_data_t *pmuic)

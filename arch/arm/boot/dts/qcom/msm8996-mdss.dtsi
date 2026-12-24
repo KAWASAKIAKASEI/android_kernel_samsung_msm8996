@@ -108,7 +108,6 @@
 		qcom,mdss-cdm-off = <0x0007a200>;
 		qcom,mdss-dsc-off = <0x00081000 0x00081400>;
 		qcom,mdss-wfd-mode = "intf";
-		qcom,mdss-has-source-split;
 		qcom,mdss-highest-bank-bit = <0x2>;
 		qcom,mdss-has-decimation;
 		qcom,mdss-has-rotator-downscale;

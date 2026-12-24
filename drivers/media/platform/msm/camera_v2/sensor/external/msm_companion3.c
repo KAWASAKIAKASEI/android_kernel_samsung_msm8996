@@ -1185,6 +1185,7 @@ static int msm_companion_master_write(struct companion_device *companion_dev)
 		if (IS_ERR(cc_filp)) {
 			pr_err("[syscamera]failed to open %s, err %ld\n",
 					fw_name[FW_PATH_CC][FW_NAME_MASTER], PTR_ERR(cc_filp));
+			cc_filp = NULL;
 			goto cc_filp_ferr;
 		} else {
 			pr_err("[syscamera]open success : %s\n", fw_name[FW_PATH_CC][FW_NAME_MASTER]);

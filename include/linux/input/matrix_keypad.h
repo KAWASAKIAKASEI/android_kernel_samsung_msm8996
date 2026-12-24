@@ -57,6 +57,7 @@ struct matrix_keypad_platform_data {
 	const struct matrix_keymap_data *keymap_data;
 #ifdef CONFIG_SUPPORT_KEYPAD_LED
 	struct regulator *vddo_vreg;
+	bool vddo_enabled;
 #endif
 
 	const unsigned int *row_gpios;

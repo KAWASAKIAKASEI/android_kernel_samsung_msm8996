@@ -1181,8 +1181,10 @@ static void mdss_panel_init(struct samsung_display_driver_data *vdd)
 
 	vdd->auto_brightness_level = 12;
 
-	/* Enable panic on first pingpong timeout */
-	vdd->debug_data->panic_on_pptimeout = true;
+	/* Do not panic on pingpong timeout: on this port the command-mode
+	 * kickoff occasionally times out (DSI DMA tx timeout), and panicking
+	 * turns a recoverable display glitch into a boot loop. */
+	vdd->debug_data->panic_on_pptimeout = false;
 
 	/* Set IRC init value */
 	vdd->irc_info.irc_enable_status = false;

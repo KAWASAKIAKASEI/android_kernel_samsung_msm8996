@@ -207,7 +207,10 @@ extern void dhd_enable_oob_intr(struct dhd_bus *bus, bool enable);
 #endif /* defined(OOB_INTR_ONLY) || defined(BCMSPI_ANDROID) */
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 27))
 static void dhd_hang_process(void *dhd_info, void *event_data, u8 event);
-#endif 
+#endif
+#if defined(WL_CFG80211) && defined(CUSTOMER_HW4)
+static void dhd_hang_recovery_work(struct work_struct *work);
+#endif
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0))
 MODULE_LICENSE("GPL v2");
 #endif /* LinuxVer */
@@ -534,6 +537,12 @@ typedef struct dhd_info {
 #endif /* FIX_BUS_MIN_CLOCK */
 #endif /* FIX_CPU_MIN_CLOCK */
 #endif /* CUSTOMER_HW4 */
+#if defined(WL_CFG80211) && defined(CUSTOMER_HW4)
+	struct delayed_work hang_recovery_work;
+	int hang_recovery_attempts;
+	unsigned long hang_recovery_last_jiffies;
+	bool hang_recovery_retry;
+#endif
 	void			*dhd_deferred_wq;
 #ifdef DEBUG_CPU_FREQ
 	struct notifier_block freq_trans;
@@ -5058,6 +5067,9 @@ dhd_attach(osl_t *osh, struct dhd_bus *bus, uint bus_hdrlen)
 		}
 	}
 	memset(dhd, 0, sizeof(dhd_info_t));
+#if defined(WL_CFG80211) && defined(CUSTOMER_HW4)
+	INIT_DELAYED_WORK(&dhd->hang_recovery_work, dhd_hang_recovery_work);
+#endif
 	dhd_state |= DHD_ATTACH_STATE_DHD_ALLOC;
 
 	dhd->unit = dhd_found + instance_base; /* do not increment dhd_found, yet */
@@ -7504,6 +7516,10 @@ void dhd_detach(dhd_pub_t *dhdp)
 	if (!dhd)
 		return;
 
+#if defined(WL_CFG80211) && defined(CUSTOMER_HW4)
+	cancel_delayed_work_sync(&dhd->hang_recovery_work);
+#endif
+
 	DHD_TRACE(("%s: Enter state 0x%x\n", __FUNCTION__, dhd->dhd_state));
 
 	dhd->pub.up = 0;
@@ -9637,6 +9653,98 @@ dhd_dev_apf_delete_filter(struct net_device *ndev)
 }
 #endif /* PKT_FILTER_SUPPORT && APF */
 
+#if defined(WL_CFG80211) && defined(CUSTOMER_HW4)
+#define DHD_HANG_RECOVERY_DELAY_MS	1000
+#define DHD_HANG_RECOVERY_RETRY_MS	3000
+#define DHD_HANG_RECOVERY_MAX_ATTEMPTS	3
+#define DHD_HANG_RECOVERY_WINDOW_MS	60000
+
+static void dhd_schedule_hang_recovery(dhd_info_t *dhd)
+{
+	if (!dhd)
+		return;
+
+	if (dhd->hang_recovery_last_jiffies == 0 ||
+	    time_after(jiffies, dhd->hang_recovery_last_jiffies +
+	       msecs_to_jiffies(DHD_HANG_RECOVERY_WINDOW_MS)))
+		dhd->hang_recovery_attempts = 0;
+
+	if (dhd->hang_recovery_attempts >= DHD_HANG_RECOVERY_MAX_ATTEMPTS) {
+		DHD_ERROR(("%s: too many recovery attempts (%d), giving up\n",
+			__FUNCTION__, dhd->hang_recovery_attempts));
+		return;
+	}
+
+	dhd->hang_recovery_attempts++;
+	dhd->hang_recovery_last_jiffies = jiffies;
+	DHD_ERROR(("%s: scheduling Wi-Fi recovery in %d ms (attempt %d/%d, reason=0x%x)\n",
+		__FUNCTION__, DHD_HANG_RECOVERY_DELAY_MS,
+		dhd->hang_recovery_attempts, DHD_HANG_RECOVERY_MAX_ATTEMPTS,
+		dhd->pub.hang_reason));
+	schedule_delayed_work(&dhd->hang_recovery_work,
+		msecs_to_jiffies(DHD_HANG_RECOVERY_DELAY_MS));
+}
+
+static void dhd_hang_recovery_work(struct work_struct *work)
+{
+	dhd_info_t *dhd = container_of(work, dhd_info_t, hang_recovery_work.work);
+	struct net_device *dev = NULL;
+	bool retry_pending = dhd->hang_recovery_retry;
+	bool retry = FALSE;
+	int ret;
+
+	dhd->hang_recovery_retry = FALSE;
+
+	DHD_ERROR(("%s: enter (reason=0x%x busstate=%d up=%d hang_was_sent=%d)\n",
+		__FUNCTION__, dhd->pub.hang_reason, dhd->pub.busstate,
+		dhd->pub.up, dhd->pub.hang_was_sent));
+
+	if (!dhd->iflist[0] || !(dev = dhd->iflist[0]->net)) {
+		DHD_ERROR(("%s: primary netdev not available\n", __FUNCTION__));
+		return;
+	}
+
+	rtnl_lock();
+	if (!dhd->pub.hang_was_sent && !retry_pending) {
+		DHD_ERROR(("%s: hang flag already cleared, skip\n", __FUNCTION__));
+		goto out;
+	}
+	if (dhd->pub.dongle_reset || !netif_running(dev)) {
+		DHD_ERROR(("%s: skip (running=%d dongle_reset=%d)\n",
+			__FUNCTION__, netif_running(dev), dhd->pub.dongle_reset));
+		goto out;
+	}
+
+	DHD_ERROR(("%s: resetting Wi-Fi firmware (keeping netdev IFF_UP)\n", __FUNCTION__));
+	/* Call ndo_stop/ndo_open directly so IFF_UP stays set and Android
+	 * WifiController SelfRecovery does not disable Wi-Fi.
+	 */
+	dhd_stop(dev);
+	ret = dhd_open(dev);
+	if (ret < 0) {
+		DHD_ERROR(("%s: dhd_open failed (%d) at attempt %d\n",
+			__FUNCTION__, ret, dhd->hang_recovery_attempts));
+		if (dhd->hang_recovery_attempts < DHD_HANG_RECOVERY_MAX_ATTEMPTS)
+			retry = TRUE;
+	} else {
+		DHD_ERROR(("%s: Wi-Fi firmware recovery done\n", __FUNCTION__));
+	}
+out:
+	rtnl_unlock();
+
+	if (retry) {
+		dhd->hang_recovery_attempts++;
+		dhd->hang_recovery_last_jiffies = jiffies;
+		dhd->hang_recovery_retry = TRUE;
+		DHD_ERROR(("%s: retrying Wi-Fi recovery in %d ms (attempt %d/%d)\n",
+			__FUNCTION__, DHD_HANG_RECOVERY_RETRY_MS,
+			dhd->hang_recovery_attempts, DHD_HANG_RECOVERY_MAX_ATTEMPTS));
+		schedule_delayed_work(&dhd->hang_recovery_work,
+			msecs_to_jiffies(DHD_HANG_RECOVERY_RETRY_MS));
+	}
+}
+#endif
+
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 27))
 static void dhd_hang_process(void *dhd_info, void *event_info, u8 event)
 {
@@ -9657,6 +9765,9 @@ static void dhd_hang_process(void *dhd_info, void *event_info, u8 event)
 #endif
 #if defined(WL_CFG80211)
 		wl_cfg80211_hang(dev, WLAN_REASON_UNSPECIFIED);
+#endif
+#if defined(WL_CFG80211) && defined(CUSTOMER_HW4)
+		dhd_schedule_hang_recovery(dhd);
 #endif
 	}
 }

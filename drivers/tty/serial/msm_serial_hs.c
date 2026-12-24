@@ -3234,6 +3234,15 @@ static int device_id_set_used(int index)
 	return ret;
 }
 
+static void device_id_release(int index)
+{
+	if (index < 0 || index >= UARTDM_NR)
+		return;
+	mutex_lock(&mutex_next_device_id);
+	deviceid[index] = false;
+	mutex_unlock(&mutex_next_device_id);
+}
+
 static void obs_manage_irq(struct msm_hs_port *msm_uport, bool en)
 {
 	struct uart_port *uport = &(msm_uport->uport);
@@ -3491,6 +3500,7 @@ static int msm_hs_probe(struct platform_device *pdev)
 	struct msm_serial_hs_platform_data *pdata = pdev->dev.platform_data;
 	unsigned long data;
 	char name[30];
+	bool id_reserved = false;
 
 	if (pdev->dev.of_node) {
 		dev_dbg(&pdev->dev, "device tree enabled\n");
@@ -3505,6 +3515,7 @@ static int msm_hs_probe(struct platform_device *pdev)
 					"Error grabbing next free device id");
 				return pdev->id;
 			}
+			id_reserved = true;
 		} else {
 			ret = device_id_set_used(pdev->id);
 			if (ret < 0) {
@@ -3512,6 +3523,7 @@ static int msm_hs_probe(struct platform_device *pdev)
 					pdev->id);
 				return ret;
 			}
+			id_reserved = true;
 		}
 		pdev->dev.platform_data = pdata;
 	}
@@ -3526,7 +3538,8 @@ static int msm_hs_probe(struct platform_device *pdev)
 			GFP_KERNEL);
 	if (!msm_uport) {
 		dev_err(&pdev->dev, "Memory allocation failed\n");
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto err_release_id;
 	}
 
 	msm_uport->uport.type = PORT_UNKNOWN;
@@ -3542,25 +3555,29 @@ static int msm_hs_probe(struct platform_device *pdev)
 				IORESOURCE_MEM, "core_mem");
 	if (!core_resource) {
 		dev_err(&pdev->dev, "Invalid core HSUART Resources.\n");
-		return -ENXIO;
+		ret = -ENXIO;
+		goto err_release_id;
 	}
 	bam_resource = platform_get_resource_byname(pdev,
 				IORESOURCE_MEM, "bam_mem");
 	if (!bam_resource) {
 		dev_err(&pdev->dev, "Invalid BAM HSUART Resources.\n");
-		return -ENXIO;
+		ret = -ENXIO;
+		goto err_release_id;
 	}
 	core_irqres = platform_get_irq_byname(pdev, "core_irq");
 	if (core_irqres < 0) {
 		dev_err(&pdev->dev, "Error %d, invalid core irq resources.\n",
 			core_irqres);
-		return -ENXIO;
+		ret = -ENXIO;
+		goto err_release_id;
 	}
 	bam_irqres = platform_get_irq_byname(pdev, "bam_irq");
 	if (bam_irqres < 0) {
 		dev_err(&pdev->dev, "Error %d, invalid bam irq resources.\n",
 			bam_irqres);
-		return -ENXIO;
+		ret = -ENXIO;
+		goto err_release_id;
 	}
 	wakeup_irqres = platform_get_irq_byname(pdev, "wakeup_irq");
 	if (wakeup_irqres < 0) {
@@ -3574,7 +3591,8 @@ static int msm_hs_probe(struct platform_device *pdev)
 				resource_size(core_resource));
 	if (unlikely(!uport->membase)) {
 		dev_err(&pdev->dev, "UART Resource ioremap Failed.\n");
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto err_release_id;
 	}
 	msm_uport->bam_mem = bam_resource->start;
 	msm_uport->bam_base = ioremap(msm_uport->bam_mem,
@@ -3582,7 +3600,8 @@ static int msm_hs_probe(struct platform_device *pdev)
 	if (unlikely(!msm_uport->bam_base)) {
 		dev_err(&pdev->dev, "UART BAM Resource ioremap Failed.\n");
 		iounmap(uport->membase);
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto err_release_id;
 	}
 
 	memset(name, 0, sizeof(name));
@@ -3784,7 +3803,12 @@ deregister_bus_client:
 unmap_memory:
 	iounmap(uport->membase);
 	iounmap(msm_uport->bam_base);
-
+err_release_id:
+	if (ret && id_reserved) {
+		dev_err(&pdev->dev, "probe failed, releasing device id %d (err=%d)\n",
+			pdev->id, ret);
+		device_id_release(pdev->id);
+	}
 	return ret;
 }
 

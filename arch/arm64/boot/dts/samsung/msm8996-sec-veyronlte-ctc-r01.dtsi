@@ -200,8 +200,8 @@
 
 		linux,keymap = <0x000000e7	/* KEY_SEND KEYCODE = 231 */
 				0x0001000e	/* KEY_BACKSPACE 14 */
-				0x000200ac	/* KEY_HOMEPAGE 172*/
-				0x00030224	/* KEY_NET_SEL 0x224*/
+				0x00020244	/* KEY_APPSELECT 580*/
+				0x000300ac	/* KEY_HOMEPAGE 172*/
 				0x00040161	/* KEY_ENTER 353 */
 
 				0x01000002	/* KEY_1 2 */
@@ -597,12 +597,12 @@
 		reg-names = "core_mem", "bam_mem";
 		interrupt-names = "core_irq", "bam_irq";
 		#address-cells = <0>;
-		interrupt-parent = <&blsp2_uart1>;
-		interrupts = <0 1>;
-		#interrupt-cells = <1>;
-		interrupt-map-mask = <0xffffffff>;
-		interrupt-map = <0 &intc 0 113 0
-			    1 &intc 0 239 0>;
+		/* The upstream GICv3 node has #address-cells = <1>, which
+		 * breaks of_irq_parse_raw()'s interrupt-map parsing for the
+		 * second entry.  Use interrupts-extended to reference intc
+		 * directly. */
+		interrupts-extended = <&intc 0 113 0>,
+				      <&intc 0 239 0>;
 
 		qcom,bam-tx-ep-pipe-index = <0>;
 		qcom,bam-rx-ep-pipe-index = <1>;
@@ -952,8 +952,12 @@
 		avdd-supply = <&s2mpb02_sub_l14>;
 		vddo-supply = <&s2mpb02_sub_l9>;
 		pinctrl-names = "tsp_active", "tsp_suspend";
-		pinctrl-0 = <&tsp_int_active &tsp_i2c_active>;
-		pinctrl-1 = <&tsp_int_suspend &tsp_i2c_sleep>;
+		/* GPIO 51/52 (I2C bus pins) are owned by the i2c_9 controller
+		 * via i2c_9_active/i2c_9_sleep; claiming them here too logs
+		 * "pin GPIO_51 already requested by 9-0048; cannot claim for
+		 * 75b7000.i2c" on every resume/suspend. */
+		pinctrl-0 = <&tsp_int_active>;
+		pinctrl-1 = <&tsp_int_suspend>;
 		sec,irq_gpio = <&tlmm 123 0x0>;
 		sec,tsp_sel = <&tlmm 24 0>;
 //		sec,hall_flip-gpio = <&pm8994_gpios 7 0x0>;
@@ -974,6 +978,9 @@
 &bluetooth {	/* same gpio with tsp-int: gpio46 */
 	/delete-property/ pinctrl-names;
 	/delete-property/ pinctrl-0;
+	/* The board uses bcm,btdriver (bt_driver); the generic qca,qca6174
+	 * node shares pm8994_gpios 19 with it and its probe conflicts. */
+	status = "disabled";
 };
 
 &pm8994_mpps {
@@ -1189,6 +1196,7 @@
 	regulator-min-microvolt = <1800000>;
 	regulator-max-microvolt = <1800000>;
 	qcom,init-voltage = <1800000>;
+	regulator-always-on;
 };
 
 &pm8994_l22 {
@@ -1199,6 +1207,32 @@
 	/delete-property/ proxy-supply;
 	/delete-property/ qcom,proxy-consumer-enable;
 	/delete-property/ qcom,proxy-consumer-current;
+};
+
+/* Rev05 (active SM-W2017 board, qcom,board-id = <8 5>) keeps these rails
+ * enabled in the stock DTS.  The generic r01 block omitted them, leaving
+ * pm8994_l6/l32 and s2mpb02_sub_l16 powered down by the RPM. */
+&s2mpb02_sub_l16 {
+	status = "okay";
+	regulator-min-microvolt = <3000000>;
+	regulator-max-microvolt = <3300000>;
+	qcom,init-voltage = <3300000>;
+	regulator-boot-on;
+};
+
+&pm8994_l23 {
+	regulator-min-microvolt = <2800000>;
+	regulator-max-microvolt = <3600000>;
+	qcom,init-voltage = <2800000>;
+	status = "okay";
+};
+
+&pm8994_l32 {
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+	qcom,init-voltage = <1800000>;
+	regulator-always-on;
+	status = "okay";
 };
 
 &pm8994_l27 {

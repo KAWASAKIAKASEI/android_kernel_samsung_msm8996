@@ -8354,20 +8354,63 @@ is_ssid_in_list(struct cfg80211_ssid *ssid, struct cfg80211_ssid *ssid_list, int
 }
 
 static int
-wl_cfg80211_sched_scan_start(struct wiphy *wiphy,
-                             struct net_device *dev,
-                             struct cfg80211_sched_scan_request *request)
+wl_cfg80211_build_pno_ssids(struct cfg80211_sched_scan_request *request,
+	wlc_ssid_ext_t *ssids_local)
 {
-	ushort pno_time = PNO_TIME;
-	int pno_repeat = PNO_REPEAT;
-	int pno_freq_expo_max = PNO_FREQ_EXPO_MAX;
-	wlc_ssid_ext_t ssids_local[MAX_PFN_LIST_COUNT];
-	struct bcm_cfg80211 *cfg = wiphy_priv(wiphy);
 	struct cfg80211_ssid *ssid = NULL;
 	struct cfg80211_ssid *hidden_ssid_list = NULL;
 	int ssid_cnt = 0;
 	int i;
-	int ret = 0;
+
+	memset(ssids_local, 0, sizeof(wlc_ssid_ext_t) * MAX_PFN_LIST_COUNT);
+
+	if (request->n_ssids > 0)
+		hidden_ssid_list = request->ssids;
+
+	for (i = 0; i < request->n_match_sets && ssid_cnt < MAX_PFN_LIST_COUNT; i++) {
+		ssid = &request->match_sets[i].ssid;
+		/* No need to include null ssid */
+		if (!ssid->ssid_len)
+			continue;
+		ssids_local[ssid_cnt].SSID_len = MIN(ssid->ssid_len,
+			(uint32)DOT11_MAX_SSID_LEN);
+		memcpy(ssids_local[ssid_cnt].SSID, ssid->ssid,
+			ssids_local[ssid_cnt].SSID_len);
+		ssids_local[ssid_cnt].hidden =
+			is_ssid_in_list(ssid, hidden_ssid_list, request->n_ssids);
+		ssid_cnt++;
+	}
+
+	return ssid_cnt;
+}
+
+static int
+wl_cfg80211_pno_arm(struct net_device *dev, wlc_ssid_ext_t *ssids_local,
+	int ssid_cnt)
+{
+	int ret;
+
+	if (!ssid_cnt)
+		return -EINVAL;
+
+	ret = dhd_dev_pno_set_for_ssid(dev, ssids_local, ssid_cnt,
+		PNO_TIME, PNO_REPEAT, PNO_FREQ_EXPO_MAX, NULL, 0);
+	if (ret < 0) {
+		WL_ERR(("PNO setup failed!! ret=%d \n", ret));
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
+static int
+wl_cfg80211_sched_scan_start(struct wiphy *wiphy,
+                             struct net_device *dev,
+                             struct cfg80211_sched_scan_request *request)
+{
+	struct bcm_cfg80211 *cfg = wiphy_priv(wiphy);
+	wlc_ssid_ext_t ssids_local[MAX_PFN_LIST_COUNT];
+	int ssid_cnt = 0;
 
 	if (!request) {
 		WL_ERR(("Sched scan request was NULL\n"));
@@ -8379,49 +8422,23 @@ wl_cfg80211_sched_scan_start(struct wiphy *wiphy,
 	WL_PNO(("Enter n_match_sets:%d   n_ssids:%d \n",
 		request->n_match_sets, request->n_ssids));
 	WL_PNO(("ssids:%d pno_time:%d pno_repeat:%d pno_freq:%d \n",
-		request->n_ssids, pno_time, pno_repeat, pno_freq_expo_max));
-
+		request->n_ssids, PNO_TIME, PNO_REPEAT, PNO_FREQ_EXPO_MAX));
 
 	if (!request->n_ssids || !request->n_match_sets) {
 		WL_ERR(("Invalid sched scan req!! n_ssids:%d \n", request->n_ssids));
 		return -EINVAL;
 	}
 
-	memset(&ssids_local, 0, sizeof(ssids_local));
-
-	if (request->n_ssids > 0) {
-		hidden_ssid_list = request->ssids;
-	}
-
-	for (i = 0; i < request->n_match_sets && ssid_cnt < MAX_PFN_LIST_COUNT; i++) {
-		ssid = &request->match_sets[i].ssid;
-		/* No need to include null ssid */
-		if (ssid->ssid_len) {
-			ssids_local[ssid_cnt].SSID_len = MIN(ssid->ssid_len,
-				(uint32)DOT11_MAX_SSID_LEN);
-			memcpy(ssids_local[ssid_cnt].SSID, ssid->ssid,
-				ssids_local[ssid_cnt].SSID_len);
-			if (is_ssid_in_list(ssid, hidden_ssid_list, request->n_ssids)) {
-				ssids_local[ssid_cnt].hidden = TRUE;
-				WL_PNO((">>> PNO hidden SSID (%s) \n", ssid->ssid));
-			} else {
-				ssids_local[ssid_cnt].hidden = FALSE;
-				WL_PNO((">>> PNO non-hidden SSID (%s) \n", ssid->ssid));
-			}
-			ssid_cnt++;
-		}
-	}
-
-	if (ssid_cnt) {
-		if ((ret = dhd_dev_pno_set_for_ssid(dev, ssids_local, ssid_cnt,
-			pno_time, pno_repeat, pno_freq_expo_max, NULL, 0)) < 0) {
-			WL_ERR(("PNO setup failed!! ret=%d \n", ret));
-			return -EINVAL;
-		}
-		cfg->sched_scan_req = request;
-	} else {
+	ssid_cnt = wl_cfg80211_build_pno_ssids(request, ssids_local);
+	if (!ssid_cnt) {
+		WL_ERR(("No SSID to scan for!!\n"));
 		return -EINVAL;
 	}
+
+	if (wl_cfg80211_pno_arm(dev, ssids_local, ssid_cnt) < 0)
+		return -EINVAL;
+
+	cfg->sched_scan_req = request;
 
 	return 0;
 }
@@ -11978,6 +11995,11 @@ static s32 wl_notify_escan_complete(struct bcm_cfg80211 *cfg,
 	s32 err = BCME_OK;
 	unsigned long flags;
 	struct net_device *dev;
+#ifdef WL_SCHED_SCAN
+	wlc_ssid_ext_t ssids_local[MAX_PFN_LIST_COUNT];
+	int pno_ssid_cnt = 0;
+	bool pno_rearm = FALSE;
+#endif
 
 	WL_DBG(("Enter \n"));
 	if (!ndev) {
@@ -12023,6 +12045,16 @@ static s32 wl_notify_escan_complete(struct bcm_cfg80211 *cfg,
 			cfg80211_sched_scan_results(cfg->sched_scan_req->wiphy);
 		cfg->sched_scan_running = FALSE;
 		cfg->sched_scan_req = NULL;
+	} else if (cfg->sched_scan_req && cfg->scan_request && !aborted) {
+		/*
+		 * A regular scan stops the firmware PNO engine. Save the PNO
+		 * match list while the request is still valid, then re-arm PNO
+		 * once the scan has completed.
+		 */
+		pno_ssid_cnt = wl_cfg80211_build_pno_ssids(cfg->sched_scan_req,
+			ssids_local);
+		if (pno_ssid_cnt > 0)
+			pno_rearm = TRUE;
 	}
 #endif /* WL_SCHED_SCAN */
 	if (likely(cfg->scan_request)) {
@@ -12034,6 +12066,24 @@ static s32 wl_notify_escan_complete(struct bcm_cfg80211 *cfg,
 	DHD_OS_SCAN_WAKE_UNLOCK((dhd_pub_t *)(cfg->pub));
 	wl_clr_drv_status(cfg, SCANNING, dev);
 	spin_unlock_irqrestore(&cfg->cfgdrv_lock, flags);
+
+#ifdef WL_SCHED_SCAN
+	if (pno_rearm && !in_atomic()) {
+		bool still_active;
+
+		spin_lock_irqsave(&cfg->cfgdrv_lock, flags);
+		still_active = (cfg->sched_scan_req != NULL);
+		spin_unlock_irqrestore(&cfg->cfgdrv_lock, flags);
+		if (still_active) {
+			int ret;
+
+			ret = wl_cfg80211_pno_arm(bcmcfg_to_prmry_ndev(cfg),
+				ssids_local, pno_ssid_cnt);
+			WL_ERR(("PNO re-arm after scan: ssids=%d ret=%d\n",
+				pno_ssid_cnt, ret));
+		}
+	}
+#endif /* WL_SCHED_SCAN */
 
 	return err;
 }

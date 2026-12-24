@@ -1932,7 +1932,13 @@ int msm_vdec_inst_init(struct msm_vidc_inst *inst)
 	inst->buffer_mode_set[OUTPUT_PORT] = HAL_BUFFER_MODE_STATIC;
 	inst->buffer_mode_set[CAPTURE_PORT] = HAL_BUFFER_MODE_STATIC;
 	inst->prop.fps = DEFAULT_FPS;
-	memcpy(&inst->fmts[OUTPUT_PORT], &vdec_formats[2],
+	/*
+	 * OUTPUT_PORT defaults to a compressed format.  NV12_TP10_UBWC was
+	 * inserted at index 2 of vdec_formats[], so MPEG4 (the previous
+	 * default) is now at index 3.  Using index 2 here makes the
+	 * unconfigured instance report HAL_UNUSED_CODEC ("Wrong codec").
+	 */
+	memcpy(&inst->fmts[OUTPUT_PORT], &vdec_formats[3],
 						sizeof(struct msm_vidc_format));
 	memcpy(&inst->fmts[CAPTURE_PORT], &vdec_formats[0],
 						sizeof(struct msm_vidc_format));

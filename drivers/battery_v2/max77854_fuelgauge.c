@@ -1566,6 +1566,12 @@ static int max77854_fg_get_property(struct power_supply *psy,
 		val->intval = data[1] << 8 | data[0];
 		pr_debug("%s: FilterCFG=0x%04X\n", __func__, data[1] << 8 | data[0]);
 		break;
+	case POWER_SUPPLY_PROP_CHARGE_COUNTER:
+		/* Charge in uAh: design capacity (mAh) * SOC (0.1%) */
+		val->intval = (fuelgauge->battery_data->Capacity *
+			       fuelgauge->fg_resistor / 2) *
+			       max77854_get_fuelgauge_soc(fuelgauge);
+		break;
 
 	default:
 		return -EINVAL;

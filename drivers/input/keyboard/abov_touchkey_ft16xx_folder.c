@@ -1956,7 +1956,8 @@ static int abov_tk_input_open(struct input_dev *dev)
 	if (info->pinctrl) {
 		int retval;
 		retval = abov_pinctrl_configure(info, true);
-		input_info(true, &info->client->dev, "failed to put the pin in active state\n");
+		if (retval)
+			input_err(true, &info->client->dev, "failed to put the pin in active state\n");
 	}
 
 	return 0;
@@ -1973,7 +1974,8 @@ static void abov_tk_input_close(struct input_dev *dev)
 	if (info->pinctrl) {
 		int retval;
 		retval = abov_pinctrl_configure(info, false);
-		input_info(true, &info->client->dev, "failed to put the pin in suspend state\n");
+		if (retval)
+			input_err(true, &info->client->dev, "failed to put the pin in suspend state\n");
 	}
 
 }
